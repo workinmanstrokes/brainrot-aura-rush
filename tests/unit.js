@@ -286,6 +286,147 @@ ok('argento death plays out then pays the same aura as the other bosses', () => 
   const again = Axe.step(b, { dt: 0.1, squadX: 0, level: 7, squadCount: 12, shieldCharges: 0 });
   assert.equal(again.victory, false);
 });
+// Trade-Up: honest worth, better / even / trap, one counter, lucky reroll, aura swap only.
+const TU = require('../www/js/tradeup.js');
+const seq = arr => { let i = 0; return () => arr[Math.min(i++, arr.length - 1)]; };
+ok('trade-up worth is rarity × mutation, and every aura has an equal twin', () => {
+  assert.equal(TU.worth('mewmist|n'), AB.TIERS[0].dupe);
+  assert.equal(TU.worth('mewmist|g'), AB.TIERS[0].dupe * 3);
+  assert.equal(TU.worth('mewmist|r'), AB.TIERS[0].dupe * 6);
+  assert.equal(TU.worth('spaghettiverse|r'), AB.TIERS[4].dupe * 6);
+  assert.ok(TU.worth('pizzaprism|n') > TU.worth('rizzripple|g')); // plain epic beats shiny common: that shiny offer is a trap
+  assert.equal(TU.worth('nope|n'), 0);
+  for (const it of AB.ITEMS) for (const m of AB.MUTS) {
+    const pools = TU.poolsFor(it.id + '|' + m.id);
+    assert.ok(pools.even.length >= 2, it.id + '|' + m.id);
+  }
+  assert.equal(TU.poolsFor('mewmist|n').trap.length, 0);
+  assert.equal(TU.poolsFor('spaghettiverse|r').better.length, 0);
+});
+ok('trade-up odds tables sum to 100 and empty pools are shown as the real landing odds', () => {
+  for (const table of [TU.NORMAL, TU.LUCKY, TU.COUNTER]) assert.equal(table.reduce((s, row) => s + row[1], 0), 100);
+  assert.deepEqual(TU.effectiveOdds('pizzaprism|n').w, { better: 42, even: 23, trap: 35 });
+  assert.deepEqual(TU.effectiveOdds('mewmist|n').w, { better: 42, even: 58, trap: 0 });
+  assert.deepEqual(TU.effectiveOdds('spaghettiverse|r').w, { better: 0, even: 65, trap: 35 });
+  assert.deepEqual(TU.effectiveOdds('pizzaprism|n', TU.LUCKY).w, { better: 72, even: 20, trap: 8 });
+  assert.match(TU.poolNote(TU.effectiveOdds('mewmist|n').empty), /trap roll becomes an even trade/);
+  assert.match(TU.poolNote(TU.effectiveOdds('spaghettiverse|r').empty), /better roll becomes an even trade/);
+});
+ok('trade-up offers match the stamp, and a scripted roll can be better, even, or a trap', () => {
+  const owned = { 'pizzaprism|n': 1 };
+  const better = TU.makeOffer(owned, seq([0.2, 0, 0]));
+  assert.equal(better.give, 'pizzaprism|n');
+  assert.equal(better.kind, 'better');
+  assert.equal(better.get, TU.poolsFor(better.give).better[0]);
+  assert.ok(better.getWorth > better.giveWorth);
+  const even = TU.makeOffer(owned, seq([0.2, 0.5, 0]));
+  assert.equal(even.kind, 'even');
+  assert.equal(even.getWorth, even.giveWorth);
+  assert.notEqual(even.get, even.give);
+  const trap = TU.makeOffer(owned, seq([0.2, 0.99, 0]));
+  assert.equal(trap.kind, 'trap');
+  assert.ok(trap.getWorth < trap.giveWorth);
+  assert.match(TU.say(trap), /trap/i);
+  assert.doesNotMatch(TU.say(trap) + TU.say(better), /cash|payout|\$|paypal|money/i);
+  assert.equal(TU.makeOffer({}, () => 0), null);
+});
+ok('trade-up rolled kinds match the published odds when every pool exists', () => {
+  let seed = 11; const rng = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const N = 20000, owned = { 'pizzaprism|n': 1 };
+  for (const [tableName, flag] of [['NORMAL', false], ['LUCKY', true]]) {
+    const cnt = { better: 0, even: 0, trap: 0 };
+    for (let i = 0; i < N; i++) {
+      const o = TU.makeOffer(owned, rng, { lucky: flag });
+      assert.equal(o.kind, o.getWorth > o.giveWorth ? 'better' : o.getWorth < o.giveWorth ? 'trap' : 'even');
+      assert.equal(o.lucky, flag);
+      assert.notEqual(o.get, o.give);
+      cnt[o.kind]++;
+    }
+    const odds = TU.effectiveOdds('pizzaprism|n', TU[tableName]);
+    for (const k of ['better', 'even', 'trap']) assert.ok(Math.abs(cnt[k] / N - odds.w[k] / odds.total) < 0.02, tableName + ' ' + k + ' ' + cnt[k] / N);
+  }
+});
+ok('trade-up counter is once, sweetens or sours honestly, and cannot pass the top or the bottom', () => {
+  const even = TU.makeOffer({ 'pizzaprism|n': 1 }, seq([0.2, 0.5, 0]));
+  const low = TU.makeOffer({ 'mewmist|n': 1 }, seq([0, 0.99, 0]));
+  assert.equal(low.kind, 'even'); // cheapest aura has no trap pool
+  assert.equal(TU.counterOdds(low).w.sour, 0);
+  assert.equal(TU.counterOdds(low).w.sweeten, 50);
+  assert.equal(TU.counterOdds(low).w.hold, 50);
+  const sweet = TU.counter(low, seq([0.1, 0]));
+  assert.equal(sweet.ok, true);
+  assert.equal(sweet.offer.counter, 'sweeten');
+  assert.equal(sweet.offer.give, low.give);
+  assert.ok(sweet.offer.getWorth > low.getWorth);
+  assert.equal(TU.counter(sweet.offer, () => 0).ok, false);
+  const held = TU.counter(low, seq([0.95]));
+  assert.equal(held.offer.counter, 'hold');
+  assert.equal(held.offer.get, low.get);
+  const top = TU.makeOffer({ 'spaghettiverse|r': 2 }, seq([0, 0, 0]));
+  assert.equal(TU.counterOdds(top).w.sweeten, 0);
+  assert.equal(TU.counterOdds(top).w.hold, 80);
+  const sour = TU.counter(even, seq([0.95, 0]));
+  assert.equal(sour.offer.counter, 'sour');
+  assert.ok(sour.offer.getWorth < even.getWorth);
+  const lucky = TU.luckyOffer({ 'pizzaprism|n': 1 }, seq([0, 0]), sweet.offer);
+  assert.equal(lucky.lucky, true);
+  assert.equal(lucky.give, 'pizzaprism|n');
+  assert.equal(lucky.countered, true); // a lucky reroll does not give the counter back
+  assert.equal(lucky.counter, null); // the new roll replaces the old sweetened/sour deal
+  assert.match(TU.say(lucky), /^Lucky roll\./);
+  assert.doesNotMatch(TU.say(lucky), /sweetened|soured|I held/i);
+});
+ok('trade-up swap moves one aura copy and never pays out', () => {
+  const s = AB.fresh(); s.pending = 2; s.owned['pizzaprism|n'] = 1; s.equipped = 'pizzaprism|n'; s.news['pizzaprism|n'] = 1;
+  const offer = TU.makeOffer(s.owned, seq([0.2, 0, 0]));
+  assert.equal(TU.apply(s, offer).ok, true);
+  assert.equal(s.owned['pizzaprism|n'], undefined);
+  assert.equal(s.equipped, null);
+  assert.equal(s.news[offer.get], 1);
+  assert.equal(s.owned[offer.get], 1);
+  assert.equal(s.pending, 2);
+  assert.equal(TU.apply(s, offer).ok, false);
+  s.owned['gelatogalaxy|n'] = 2; s.equipped = 'gelatogalaxy|n';
+  assert.equal(AB.swap(s, 'gelatogalaxy|n', 'mewmist|n'), true);
+  assert.equal(s.owned['gelatogalaxy|n'], 1);
+  assert.equal(s.equipped, 'gelatogalaxy|n');
+  assert.equal(AB.swap(s, 'mewmist|n', 'mewmist|n'), false);
+  assert.equal(AB.swap(s, 'ghost|n', 'mewmist|n'), false);
+  let seed = 5; const rng = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  let dupes = 0;
+  for (let i = 0; i < 300; i++) if (TU.pickGive({ 'mewmist|n': 40, 'aurainfinita|r': 1 }, rng) === 'mewmist|n') dupes++;
+  assert.ok(dupes > 270, 'duplicates are offered first, got ' + dupes);
+});
+ok('trade events are offered, accepted, declined, countered, lucky — no cash fields', () => {
+  assert.deepEqual(TU.EVENTS, ['offered', 'accepted', 'declined', 'countered', 'lucky']);
+  const offer = TU.makeOffer({ 'sigmahalo|n': 1 }, () => 0.4);
+  const seen = [];
+  for (const type of TU.EVENTS) {
+    const ev = TU.emit(type, offer, null, (name, props) => seen.push([name, props]));
+    assert.equal(ev.name, 'trade_' + type);
+    assert.equal(JSON.stringify(ev.props).match(/cash|usd|payout|paypal|\$|withdraw|money/i), null);
+  }
+  assert.equal(seen.length, 5);
+  assert.equal(seen[0][1].give, 'sigmahalo|n');
+  assert.equal(TU.TRADER.name, 'Rigirino Affaroni');
+  assert.doesNotMatch(TU.TRADER.name, /bombardiro|crocodilo|cappuccina|tung|sahur|tralalero|tralala|lirili|larila|patapim|skibidi|toilet|chimpanzini|bananini|assassino|trippi|troppi/i);
+  const src = fs.readFileSync(path.join(root, 'www/js/tradeup.js'), 'utf8');
+  assert.match(src, /In-game auras only\. No money, no cash-out\./);
+  assert.doesNotMatch(src, /\$\d|PayPal|cash out|real-money|buy now/i);
+  const html = fs.readFileSync(path.join(root, 'www/index.html'), 'utf8');
+  assert.match(html, /js\/tradeup\.js/);
+  assert.match(html, /TradeUp\.onRunEnd/);
+  assert.match(html, /canOffer\(save\.ads, 'trade'\)/);
+});
+ok('lucky trade ad uses the shared daily cap', () => {
+  const l = {}, c = { dailyCap: 2 };
+  assert.equal(ads.gate(l, 'trade', c, T0).ok, true);
+  ads.record(l, 'trade');
+  assert.equal(ads.gate(l, 'trade', c, T0).ok, true);
+  ads.record(l, 'trade');
+  assert.equal(ads.gate(l, 'revive', c, T0).ok, false);
+  assert.equal(ads.gate(l, 'trade', c, T1).ok, true);
+});
 ok('argento flinch uses the hurt strip between attacks only', () => {
   const b = Axe.fresh({ hp: 900, timer: 2 });
   Axe.onHit(b);
