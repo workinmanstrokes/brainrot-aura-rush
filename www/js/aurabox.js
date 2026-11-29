@@ -94,7 +94,22 @@
     return { key, tier: t, isNew, essence: isNew ? 0 : TIERS[t].dupe * MUT[roll.mut].mul };
   }
   function completion(s) { const have = Object.keys(s.owned).filter(validKey).length; return { have, total: TOTAL, pct: Math.floor(have / TOTAL * 100) }; }
-  const core = { VERSION, KEY, TIERS, MUTS, ITEMS, TAPS, UP_TAPS, UP_CHANCE, TOTAL, finalOdds, rollBox, tierAt, finalTier, fresh, migrate, startRun, endRun, canBonus, grantBonus, record, completion };
+  /** Trade one owned copy for a different aura. No Essence, no currency. Clears equip if that was the last copy. */
+  function swap(s, give, get) {
+    if (!s || !validKey(give) || !validKey(get) || give === get) return false;
+    if (!s.owned || !(s.owned[give] > 0)) return false;
+    s.owned[give] -= 1;
+    if (s.owned[give] <= 0) {
+      delete s.owned[give];
+      if (s.news) delete s.news[give];
+      if (s.equipped === give) s.equipped = null;
+    }
+    const isNew = !s.owned[get];
+    s.owned[get] = Math.min(1e6, (s.owned[get] || 0) + 1);
+    if (isNew) { if (!s.news || typeof s.news !== 'object') s.news = {}; s.news[get] = 1; }
+    return true;
+  }
+  const core = { VERSION, KEY, TIERS, MUTS, ITEMS, TAPS, UP_TAPS, UP_CHANCE, TOTAL, finalOdds, rollBox, tierAt, finalTier, fresh, migrate, startRun, endRun, canBonus, grantBonus, record, completion, swap };
   if (typeof module !== 'undefined' && module.exports) { module.exports = core; return; }
 
   // ----- Runtime -----
@@ -1002,6 +1017,7 @@
     open, close, openIndex, openOdds, back, isOpen, covering, drawEquipped, drawAura, refreshButtons, renderEndOffer, tap,
     startRun() { startRun(S); persist(); },
     endRun(played) { const g = endRun(S, played); if (g) persist(); refreshButtons(); renderEndOffer(); return g; },
+    swapOwned(give, get) { const ok = swap(S, give, get); if (ok) { persist(); refreshButtons(); } return ok; },
     state: () => S, phase: () => phase,
     /** QA hook (screenshots): queue a box with a fixed outcome, e.g. { base: 2, ups: [false, true, false, false], mut: 'g' }. */
     debugBox(o) {

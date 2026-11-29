@@ -175,6 +175,7 @@
   <script src="js/motion.js"></script>
   <script src="js/axe-boss.js"></script>
   <script src="js/aurabox.js"></script>
+  <script src="js/tradeup.js"></script>
   <script>
     const canvas = document.getElementById('gameCanvas');
     const ctx = canvas.getContext('2d', { alpha: false });
@@ -423,6 +424,7 @@
     const keyDir = k => (k === 'ArrowLeft' || k === 'a' || k === 'A') ? 'l' : (k === 'ArrowRight' || k === 'd' || k === 'D') ? 'r' : null;
     window.addEventListener('keydown', e => {
       if (AuraBox.isOpen()) return; // aura box / index handle their own keys
+      if (window.TradeUp && TradeUp.isOpen()) return; // trade-up handles Escape itself
       if (e.key === 'Escape' || e.key === 'p') { state === 'PAUSED' ? resumeGame() : pauseGame(); return; }
       const d = keyDir(e.key); if (d) { keys[d] = true; e.preventDefault(); return; }
       if ((e.key === 'Enter' || e.key === ' ') && !e.repeat && !(e.target && e.target.closest && e.target.closest('button'))) {
@@ -440,6 +442,7 @@
       try {
         Native.App.addListener('backButton', () => {
           if (AuraBox.back()) return;
+          if (window.TradeUp && TradeUp.back()) return;
           if (state === 'PLAYING' || state === 'BOSS') pauseGame();
           else if (state === 'PAUSED') resumeGame();
           else if (state === 'VICTORY' || state === 'GAMEOVER') quitToTitle();
@@ -452,6 +455,7 @@
     if (Native.StatusBar && isNative) { try { Native.StatusBar.hide(); } catch (e) { /* ignore */ } }
 
     function quitToTitle() {
+      if (window.TradeUp) TradeUp.dismiss();
       if (state === 'PLAYING' || state === 'BOSS' || state === 'PAUSED' || state === 'VICTORY' || state === 'GATE') { recordBest(); endRunEssence(); AuraBox.endRun(runPlayed()); }
       state = 'START'; pausedFrom = null; dragging = false; boss = null;
       for (const key in entities) entities[key].length = 0;
@@ -1193,6 +1197,7 @@
       const n = parseInt(hex.slice(1), 16), m = c => Math.round(c + (255 - c) * t);
       return `rgb(${m(n >> 16)},${m((n >> 8) & 255)},${m(n & 255)})`;
     }
+    function drawShadow(ctx, x, y, radius) { ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.beginPath(); ctx.ellipse(x, y - radius * 0.2, radius, radius * 0.3, 0, 0, Math.PI * 2); ctx.fill(); }
     function drawShadowP(ctx, p, radius) {
       if (!p) return;
       ctx.fillStyle = 'rgba(0,0,0,0.45)';
@@ -1264,6 +1269,7 @@
 
       ctx.save();
       if (screenShake > 0) ctx.translate((Math.random() - 0.5) * screenShake, (Math.random() - 0.5) * screenShake);
+      const cy = H * 0.8; // horizon anchor; the 3rd-person rewrite still draws through this origin
       ctx.translate(W / 2, cy); ctx.scale(VS, VS);
       const top = -cy / VS, bottom = (H - cy) / VS;
 
@@ -1564,6 +1570,7 @@
       slowMoTimer = 0; $('slowmoOverlay').style.opacity = '0';
       $('nextBtn').textContent = 'NEW RUN'; $('nextBtn').className = 'btn gold'; AuraBox.renderEndOffer();
       $('endModal').style.display = 'flex';
+      if (window.TradeUp) TradeUp.onRunEnd();
     }
     function setGameOverText() {
       $('endDesc').textContent = `Your squad was wiped out in Zone ${level}. Run aura: ✨ ${Math.round(aura)}. Essence: ◈ +${lastGained * (runDoubled ? 2 : 1)}${runDoubled ? ' (doubled!)' : ''} (spend it in UPGRADES).`;
@@ -1660,6 +1667,7 @@
 
     // No interstitial ads between zones or runs (rewarded only).
     async function nextLevel() {
+      if (window.TradeUp && TradeUp.isOpen()) return;
       if ((state !== 'VICTORY' && state !== 'GAMEOVER')) return;
       if (state === 'VICTORY') { carrySquad = Math.min(40, Math.round(squad.count * 0.5)); level++; initLevel(); }
       else if (state === 'GAMEOVER') newRun();
@@ -1683,6 +1691,11 @@
       ads: { can: () => BRAds.canOffer(save.ads, 'aurabox'), show: async () => { const ok = await BRAds.show(save.ads, 'aurabox'); persist(); renderAdOffers(); renderChest(); return ok; } },
       isRunOver: () => state === 'GAMEOVER',
       onClose: () => { renderEssence(); },
+    });
+    TradeUp.init({
+      buzz, initAudio, audio: () => ({ actx, master, muted: save.muted }),
+      ads: { can: () => BRAds.canOffer(save.ads, 'trade'), show: async () => { const ok = await BRAds.show(save.ads, 'trade'); persist(); renderAdOffers(); renderChest(); return ok; } },
+      onChange: () => { AuraBox.refreshButtons(); if (state === 'GAMEOVER') AuraBox.renderEndOffer(); },
     });
     BRAds.init();
     if (document.fonts && document.fonts.load) document.fonts.load(font(16)).catch(() => {});
