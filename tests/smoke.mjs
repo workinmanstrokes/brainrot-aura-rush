@@ -20,6 +20,16 @@ if (await p.$('.btn.ad')) fail('ad button shown on web without adsim'); else pas
 const href = await p.getAttribute('#privacyLink', 'href'); if (/test-builds\/privacy\/brainrot-aura-rush\.html$/.test(href)) pass('privacy link'); else fail('privacy link ' + href);
 await p.click('text=TAP TO START'); await p.waitForTimeout(1500);
 if (await p.evaluate(() => state) === 'PLAYING') pass('run started'); else fail('run did not start');
+// render: every frame restores what it saves, and world text (gate labels, +N pops, squad count) is drawn upright
+const rs = await p.evaluate(() => new Promise(res => {
+  const P = CanvasRenderingContext2D.prototype, sv = P.save, rt = P.restore, ft = P.fillText; let depth = 0, maxDepth = 0, flipped = 0, texts = 0;
+  P.save = function () { depth++; maxDepth = Math.max(maxDepth, depth); return sv.call(this); };
+  P.restore = function () { depth--; return rt.call(this); };
+  P.fillText = function (...a) { if (this.canvas.id === 'gameCanvas') { texts++; if (this.getTransform().d < 0) flipped++; } return ft.apply(this, a); };
+  setTimeout(() => { P.save = sv; P.restore = rt; P.fillText = ft; res({ depth, maxDepth, flipped, texts }); }, 1500);
+}));
+if (rs.depth === 0 && rs.maxDepth < 12) pass(`render save/restore balanced (max depth ${rs.maxDepth})`); else fail('render stack leaks ' + JSON.stringify(rs));
+if (rs.texts > 0 && rs.flipped === 0) pass(`world text upright (${rs.texts} draws)`); else fail('upside-down text ' + JSON.stringify(rs));
 await p.evaluate(() => { squad.count = 0; gameOver(); }); await p.waitForTimeout(200);
 if (await p.$('#adOffers .btn')) fail('ad offers on plain web'); else pass('game over shows no ad offers on plain web');
 await p.close();
@@ -60,10 +70,11 @@ if (await p.evaluate(() => state) === 'PLAYING' && await p.evaluate(() => level)
 await p.screenshot({ path: process.env.SHOT || '/tmp/br-smoke.png' });
 const ev = await p.evaluate(() => { const s0 = troopStage; addAura(1600); const s1 = troopStage, b1 = document.getElementById('tierBadge').textContent; addAura(20000); return { s0, s1, b1, s2: troopStage }; });
 if (ev.s0 === 0 && ev.s1 === 1 && /EVOLVED: RUNNER/.test(ev.b1) && ev.s2 === 3) pass(`squad evolves ${ev.s0} -> ${ev.s1} -> ${ev.s2} (${ev.b1})`); else fail('evolution ' + JSON.stringify(ev));
-const at = await p.evaluate(() => { const a = Sprites.atlas(); return a && { w: a.width, h: a.height }; });
-if (at && at.w <= 1800 && at.h <= 4096) pass(`sprite atlas ${at.w}x${at.h}`); else fail('sprite atlas ' + JSON.stringify(at));
+// every atlas page must fit a 4096 px GPU texture (older Android GPUs cap there), and all frames must be on a page
+const at = await p.evaluate(() => { const pg = Sprites.pages ? Sprites.pages() : [Sprites.atlas()]; return { pages: pg.map(c => c && [c.width, c.height]), placed: Sprites.placed ? Sprites.placed() : 0 }; });
+if (at.pages.length && at.pages.every(d => d && d[0] <= 1800 && d[1] <= 4096) && at.placed > 0) pass(`sprite atlas ${at.pages.map(d => d.join('x')).join(' + ')}`); else fail('sprite atlas ' + JSON.stringify(at));
 await p.evaluate(() => { level = 3; initLevel(); spawnBoss(); boss.state = 'TELEGRAPH'; }); await p.waitForTimeout(600);
-if (await p.evaluate(() => entities.enemies.some(e => e.skin === 'swarmB'))) pass('zone 3 spawns gelato snails'); else fail('no swarmB in zone 3');
+if (await p.waitForFunction(() => entities.enemies.some(e => e.skin === 'swarmB'), null, { timeout: 3000 }).then(() => true, () => false)) pass('zone 3 spawns gelato snails'); else fail('no swarmB in zone 3');
 if (await p.evaluate(() => { const lv = level; level = 2; const n0 = entities.enemies.length; spawnSwarmRow(900); level = lv; const row = entities.enemies.slice(n0); return row.some(e => e.skin === 'swarmC') && row.some(e => e.skin === 'swarmA'); })) pass('washer grunts mixed with pineapple knights'); else fail('no swarmC/swarmA mix');
 const led = await p.evaluate(() => save.ads.count); if (led === 4) pass('ledger counted 4 rewarded ads'); else fail('ledger ' + led);
 // Boss roster: zone cycles grump -> sweeper -> espresso -> flamenco -> squalo. Force with spawnBoss(kind).
@@ -74,7 +85,7 @@ await p.evaluate(() => { squad.count = 14; troopStage = 2; evolveFlash = 0; enti
 await p.screenshot({ path: process.env.BOSS_SHOT || '/tmp/br-sweeper.png' });
 const rot = await p.evaluate(() => [1,2,3,4,5,6,7].map(lv => { level = lv; return bossKind(); }));
 if (rot.join(',') === 'grump,sweeper,espresso,flamenco,squalo,yeti,argento') pass('boss rotation ' + rot.join(' -> ')); else fail('rotation ' + rot);
-await p.evaluate(() => { level = 3; initLevel(); spawnBoss('espresso'); boss.timer = 0; boss.attacks = 2; }); await p.waitForTimeout(1400);
+await p.evaluate(() => { level = 3; initLevel(); spawnBoss('espresso'); boss.timer = 0; boss.attacks = 2; }); await p.waitForFunction(() => entities.dust.length > 0, null, { timeout: 3000 }).catch(() => {}); // cups live ~0.3 s: poll, don't sample at a fixed time
 const es = await p.evaluate(() => ({ kind: boss.kind, name: $('bossName').textContent, dust: entities.dust.length, fl: entities.dust[0] && entities.dust[0].flavor }));
 if (es.kind === 'espresso' && /ESPRESSORILLA/.test(es.name) && es.dust > 0 && es.fl === 'espresso') pass(`espresso cups (${es.dust})`); else fail('espresso ' + JSON.stringify(es));
 await p.screenshot({ path: '/tmp/br-espresso.png' });
@@ -184,7 +195,8 @@ await p.waitForTimeout(2300);
 if (await p.$('#abxBonus')) fail('bonus offered twice in one run'); else pass('bonus box capped at 1 per run');
 await p.click('#abxIndex'); await p.waitForTimeout(400);
 const tiles = await p.$$eval('.abx-tile', t => [t.length, t.filter(x => !x.classList.contains('lock')).length]);
-if (tiles[0] === 15 && tiles[1] >= 1) pass(`index: 15 tiles, ${tiles[1]} discovered`); else fail('index ' + tiles);
+const found = await p.$eval('.abx-prog small', e => +((e.textContent.match(/(\d+)\s*\/\s*\d+\s*FOUND/) || [])[1] || 0));
+if (tiles[0] === 15 && found >= 1) pass(`index: 15 tiles, ${found} found (${tiles[1]} on this tab)`); else fail('index ' + JSON.stringify({ tiles, found }));
 await p.click('#abxIxClose'); await p.click('#abxDone');
 const pers = await p.evaluate(() => JSON.parse(localStorage.getItem('brainrot-aura-rush-aurabox')));
 if (pers.v === 1 && pers.opened === 2) pass('aura box state persisted (v1)'); else fail('persist ' + JSON.stringify(pers));
@@ -217,6 +229,16 @@ await p.screenshot({ path: process.env.ARGENTO_SHOT || '/opt/cursor/artifacts/br
 const shot = await p.evaluate(() => ({ st: state, kind: boss && boss.kind, name: document.getElementById('bossName').textContent, bar: document.getElementById('bossUI').style.display }));
 if (shot.st === 'BOSS' && shot.kind === 'argento' && /ASCIERO/.test(shot.name) && shot.bar === 'flex') pass('s25 boss screen shows Asciero'); else fail('s25 boss ' + JSON.stringify(shot));
 await p.close();
+// small phone (360x640, a common Android size): the whole HUD stays on screen, even with a five-digit aura total
+{
+  const sp = await b.newPage({ viewport: { width: 360, height: 640 }, isMobile: true, hasTouch: true });
+  sp.on('pageerror', e => errs.push(e.message));
+  await sp.goto(URL, { waitUntil: 'load' }); await sp.waitForTimeout(400); await sp.click('text=TAP TO START'); await sp.waitForTimeout(500);
+  const hud = await sp.evaluate(() => { aura = 25000; updateAuraUI(); return ['levelBadge', 'auraBadge', 'muteBtn', 'pauseBtn'].map(id => { const r = document.getElementById(id).getBoundingClientRect(); return [id, Math.round(r.left), Math.round(r.right), Math.round(r.width)]; }).concat([['vw', innerWidth]]); });
+  const vw = hud.pop()[1], off = hud.filter(([, l, r]) => l < 0 || r > vw), small = hud.filter(([id, , , w]) => /Btn$/.test(id) && w < 44);
+  if (!off.length && !small.length) pass('HUD fits a 360 px screen'); else fail('HUD at 360 px ' + JSON.stringify({ off, small, vw }));
+  await sp.close();
+}
 await b.close();
 if (errs.length) fail('page errors: ' + errs.join(' | ')); else pass('no page errors');
 process.exitCode = fails ? 1 : 0; console.log(fails ? `${fails} failed` : 'smoke passed');

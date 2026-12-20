@@ -462,24 +462,31 @@
   const TROOP_PX = 4; // squad troopers draw at ~4 px/unit on a 3.5x phone (1.15 scale), bake them sharper
   const PX = 3; // atlas pixels per world unit (sprites are drawn at <= ~2.6 px/unit on phones)
   const frames = {};
+  const MAX_H = 4096; // older Android GPUs cap a texture at 4096 px, so the atlas is split into pages no taller than this
+  let pages = [], placedN = 0;
   function build() {
     const doc = root.document; if (!doc) return;
-    const pad = 4; let x = 0, y = 0, rowH = 0; const maxW = 1800, place = [];
+    const pad = 4; let x = 0, y = 0, rowH = 0, pg = 0; const maxW = 1800, place = [], pageH = [0];
     for (const key in CAST) {
       const s = CAST[key], px = (key === 'boss' || key === 'sweeper') ? 2 : EVOLVE.some(e => e.key === key) ? TROOP_PX : PX, fw = Math.ceil(s.w * px) + pad * 2, fh = Math.ceil(s.h * px) + pad * 2;
       const list = [...Array(s.frames).keys(), 'hit'];
-      for (const fr of list) { if (x + fw > maxW) { x = 0; y += rowH; rowH = 0; } place.push({ key, fr, x, y, fw, fh, px }); x += fw; rowH = Math.max(rowH, fh); }
+      for (const fr of list) {
+        if (x + fw > maxW) { x = 0; y += rowH; rowH = 0; }
+        if (y + fh > MAX_H) { pg++; pageH.push(0); x = 0; y = 0; rowH = 0; } // start a new page
+        place.push({ key, fr, x, y, fw, fh, px, pg }); x += fw; rowH = Math.max(rowH, fh); pageH[pg] = Math.max(pageH[pg], y + fh);
+      }
     }
-    atlas = doc.createElement('canvas'); atlas.width = maxW; atlas.height = y + rowH;
-    const c = atlas.getContext('2d');
+    pages = pageH.map(h => { const cv = doc.createElement('canvas'); cv.width = maxW; cv.height = h; return cv; });
+    atlas = pages[0]; placedN = place.length;
     for (const p of place) {
+      const c = pages[p.pg].getContext('2d');
       const s = CAST[p.key];
       c.save(); c.beginPath(); c.rect(p.x, p.y, p.fw, p.fh); c.clip();
       c.translate(p.x + p.fw / 2, p.y + p.fh - pad); c.scale(p.px, p.px); c.lineJoin = 'round';
       s.draw(c, p.fr === 'hit' ? 0 : p.fr);
       if (p.fr === 'hit') { c.setTransform(1, 0, 0, 1, 0, 0); c.globalCompositeOperation = 'source-atop'; c.fillStyle = 'rgba(255,255,255,0.78)'; c.fillRect(p.x, p.y, p.fw, p.fh); c.globalCompositeOperation = 'source-over'; }
       c.restore();
-      (frames[p.key] = frames[p.key] || {})[p.fr] = { sx: p.x, sy: p.y, sw: p.fw, sh: p.fh, pad: pad / p.px };
+      (frames[p.key] = frames[p.key] || {})[p.fr] = { pg: p.pg, sx: p.x, sy: p.y, sw: p.fw, sh: p.fh, pad: pad / p.px };
     }
   }
   /** Draw a sprite with its feet at (x, y) in a normal (y-down) context. scale 1 = the sprite's design size. */
@@ -487,7 +494,7 @@
     if (!atlas) build();
     const f = frames[key] && frames[key][fr]; if (!f) return;
     const s = CAST[key], w = (s.w + f.pad * 2) * scale, h = (s.h + f.pad * 2) * scale;
-    ctx.drawImage(atlas, f.sx, f.sy, f.sw, f.sh, x - w / 2, y - h + f.pad * scale, w, h);
+    ctx.drawImage(pages[f.pg], f.sx, f.sy, f.sw, f.sh, x - w / 2, y - h + f.pad * scale, w, h);
   }
-  root.Sprites = { CAST, EVOLVE, stageFor, draw, build, atlas: () => atlas, Yeti: YETI, Argento: ARGENTO };
+  root.Sprites = { CAST, EVOLVE, stageFor, draw, build, atlas: () => atlas, pages: () => pages, placed: () => placedN, Yeti: YETI, Argento: ARGENTO };
 })(typeof window !== 'undefined' ? window : globalThis);
