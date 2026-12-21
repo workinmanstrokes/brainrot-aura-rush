@@ -17,6 +17,10 @@ if (await p.$('#chestBtn')) pass('daily chest offered'); else fail('no chest');
 await p.click('#chestBtn'); const e1 = await p.evaluate(() => meta.essence);
 if (e1 > 0) pass('chest gave ◈ ' + e1); else fail('chest gave nothing');
 if (await p.$('.btn.ad')) fail('ad button shown on web without adsim'); else pass('no ad buttons on plain web');
+// A live web address must not hand out ad rewards for ?adsim=1: the simulator is for local dev servers only.
+{ const q = await b.newPage(); await q.route('http://game.example/**', async r => { const u = new globalThis.URL(r.request().url()); const res = await fetch(new globalThis.URL(u.pathname, URL)); await r.fulfill({ status: res.status, contentType: res.headers.get('content-type') || undefined, body: Buffer.from(await res.arrayBuffer()) }); });
+  await q.goto('http://game.example/?adsim=1'); await q.waitForTimeout(1500);
+  if (await q.evaluate(() => BRAds.available())) fail('?adsim=1 gives simulated ads on a public host'); else pass('?adsim=1 does nothing on a public host'); await q.close(); }
 const href = await p.getAttribute('#privacyLink', 'href'); if (/test-builds\/privacy\/brainrot-aura-rush\.html$/.test(href)) pass('privacy link'); else fail('privacy link ' + href);
 await p.click('text=TAP TO START'); await p.waitForTimeout(1500);
 if (await p.evaluate(() => state) === 'PLAYING') pass('run started'); else fail('run did not start');
