@@ -1,7 +1,7 @@
 // Opt-in rewarded ads (AdMob via @capacitor-community/admob) with Google UMP consent. Rewarded only, never interstitials.
 // Android app (AdMob) and web-portal builds (Poki/CrazyGames rewarded via js/portal.js). Elsewhere on web/iOS every call
 // is a no-op and no ad buttons are shown.
-// For browser testing, add ?adsim=1 to the URL to get a 2-second "TEST AD" overlay instead of a real ad.
+// For browser testing on localhost / 127.0.0.1, add ?adsim=1 to the URL to get a 2-second "TEST AD" overlay instead of a real ad.
 (function (root) {
   'use strict';
   // ----- Pure logic (unit-tested in tests/unit.js) -----
@@ -24,7 +24,10 @@
   const cap = root.Capacitor;
   const android = !!(cap && cap.isNativePlatform && cap.isNativePlatform() && cap.getPlatform && cap.getPlatform() === 'android');
   const AdMob = android && cap.Plugins ? cap.Plugins.AdMob : null;
-  const simulate = !android && /[?&]adsim=1\b/.test(root.location ? root.location.search : '');
+  // Local dev servers only: on a live URL anyone could add ?adsim=1 and take rewards without an ad.
+  const loc = root.location || {};
+  const devHost = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(loc.hostname || '');
+  const simulate = !android && devHost && /[?&]adsim=1\b/.test(loc.search || '');
   let ready = false, canRequest = false, privacyRequired = false, loaded = false, busy = false;
 
   async function init() {
